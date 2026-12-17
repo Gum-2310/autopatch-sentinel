@@ -1,0 +1,6 @@
+# Scheduled patch windows (install to /etc/cron.d/autopatch)
+# Linux fleet: Sundays 23:00 | Windows fleet: Sundays 23:30
+0 23 * * 0 root curl -fsS -X POST http://localhost:8000/patch-runs -H 'Content-Type: application/json' -d '{"target":"linux","dry_run":false}'
+30 23 * * 0 root curl -fsS -X POST http://localhost:8000/patch-runs -H 'Content-Type: application/json' -d '{"target":"windows","dry_run":false}'
+# Nightly dry-run to preview pending changes
+0 2 * * * root curl -fsS -X POST http://localhost:8000/patch-runs -H 'Content-Type: application/json' -d '{"target":"all","dry_run":true}'

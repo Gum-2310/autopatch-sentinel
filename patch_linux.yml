@@ -1,0 +1,71 @@
+---
+# Patches Linux servers inside a maintenance window and rolls back on failure.
+- name: Patch Linux servers
+  hosts: linux
+  become: true
+  serial: "{{ batch_size | default('50%') }}"
+  vars:
+    enforce_window: true
+    window_start_hour: 22     # 22:00
+    window_end_hour: 5        # 05:00
+    allow_reboot: true
+    snapshot_dir: /var/lib/autopatch
+  tasks:
+    - name: Enforce maintenance window
+      ansible.builtin.assert:
+        that:
+          - (ansible_date_time.hour | int >= window_start_hour) or (ansible_date_time.hour | int < window_end_hour)
+        fail_msg: "Outside maintenance window ({{ window_start_hour }}:00-{{ window_end_hour }}:00). Aborting."
+      when: enforce_window | bool
+
+    - name: Ensure snapshot directory exists
+      ansible.builtin.file: { path: "{{ snapshot_dir }}", state: directory, mode: "0750" }
+
+    - name: Record pre-patch package versions (Debian family)
+      ansible.builtin.shell: "dpkg-query -W -f='${Package}=${Version}\\n' > {{ snapshot_dir }}/pre_patch.txt"
+      when: ansible_os_family == "Debian"
+      changed_when: false
+      check_mode: false
+
+    - name: Record last dnf transaction id (RedHat family)
+      ansible.builtin.shell: "dnf history list | awk 'NR==3{print $1}' > {{ snapshot_dir }}/pre_patch_txid.txt"
+      when: ansible_os_family == "RedHat"
+      changed_when: false
+      check_mode: false
+
+    - name: Patch with automatic rollback
+      block:
+        - name: Apply updates (Debian family)
+          ansible.builtin.apt: { update_cache: true, upgrade: dist, autoremove: true }
+          when: ansible_os_family == "Debian"
+
+        - name: Apply updates (RedHat family)
+          ansible.builtin.dnf: { name: "*", state: latest, update_cache: true }
+          when: ansible_os_family == "RedHat"
+
+        - name: Check if reboot is required
+          ansible.builtin.stat: { path: /var/run/reboot-required }
+          register: reboot_flag
+
+        - name: Reboot if needed
+          ansible.builtin.reboot: { reboot_timeout: 600 }
+          when: allow_reboot | bool and (reboot_flag.stat.exists | default(false) or ansible_os_family == "RedHat")
+
+        - name: Verify host is healthy after patching
+          ansible.builtin.wait_for: { port: 22, timeout: 120 }
+
+      rescue:
+        - name: ROLLBACK - restore previous packages (Debian family)
+          ansible.builtin.script: ../../scripts/rollback_debian.sh {{ snapshot_dir }}/pre_patch.txt
+          when: ansible_os_family == "Debian"
+
+        - name: ROLLBACK - undo last dnf transaction (RedHat family)
+          ansible.builtin.shell: "dnf -y history undo last"
+          when: ansible_os_family == "RedHat"
+
+        - name: Fail the play after rollback
+          ansible.builtin.fail: { msg: "ROLLBACK executed on {{ inventory_hostname }} after patch failure." }
+
+    - name: Push fresh health report to AutoPatch API
+      ansible.builtin.script: ../../scripts/health_check.sh {{ autopatch_api_url }} --patched
+      changed_when: false

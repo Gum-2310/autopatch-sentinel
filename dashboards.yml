@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: AutoPatch
+    folder: AutoPatch Sentinel
+    type: file
+    options: { path: /var/lib/grafana/dashboards }

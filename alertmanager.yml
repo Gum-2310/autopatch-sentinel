@@ -1,0 +1,17 @@
+route:
+  receiver: default
+  group_by: [alertname, host]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers: [severity="critical"]
+      receiver: oncall
+
+receivers:
+  - name: default
+    webhook_configs:
+      - url: http://api:8000/health   # replace with Slack/Teams/email receiver
+  - name: oncall
+    webhook_configs:
+      - url: http://api:8000/health   # replace with PagerDuty/Opsgenie webhook

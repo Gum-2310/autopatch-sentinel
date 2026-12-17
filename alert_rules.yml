@@ -1,0 +1,38 @@
+groups:
+  - name: autopatch
+    rules:
+      - alert: PatchComplianceBelowTarget
+        expr: autopatch_patch_compliance_ratio < autopatch_patch_compliance_target
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Patch compliance {{ $value | humanizePercentage }} is below target"
+      - alert: HostHasSecurityUpdates
+        expr: autopatch_pending_security_updates > 0
+        for: 24h
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.host }} has {{ $value }} unpatched security updates for over 24h"
+      - alert: HostNotReporting
+        expr: time() - autopatch_host_last_seen_timestamp > 900
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.host }} has not reported health for 15+ minutes"
+      - alert: DiskAlmostFull
+        expr: autopatch_disk_used_percent > 90
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.host }} root disk at {{ $value }}%"
+      - alert: RebootPending
+        expr: autopatch_reboot_required == 1
+        for: 48h
+        labels: { severity: info }
+        annotations:
+          summary: "{{ $labels.host }} needs a reboot after patching"
+      - alert: PatchRunFailed
+        expr: autopatch_patch_runs{status=~"failed|rolled_back"} > 0
+        labels: { severity: critical }
+        annotations:
+          summary: "A patch run ended as {{ $labels.status }}"

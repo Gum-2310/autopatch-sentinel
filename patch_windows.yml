@@ -1,0 +1,35 @@
+---
+# Patches Windows servers via WinRM and uninstalls the KBs installed in this run on failure.
+- name: Patch Windows servers
+  hosts: windows
+  serial: "{{ batch_size | default('50%') }}"
+  vars:
+    categories: [SecurityUpdates, CriticalUpdates, UpdateRollups]
+    allow_reboot: true
+  tasks:
+    - name: Install updates
+      block:
+        - name: Run Windows Update
+          ansible.windows.win_updates:
+            category_names: "{{ categories }}"
+            state: installed
+            reboot: "{{ allow_reboot }}"
+          register: wu
+
+        - name: Report installed KBs
+          ansible.builtin.debug:
+            msg: "Installed: {{ wu.updates.values() | map(attribute='kb') | list }}"
+
+      rescue:
+        - name: ROLLBACK - uninstall KBs installed in this run
+          ansible.windows.win_shell: "wusa.exe /uninstall /kb:{{ item | regex_replace('^KB', '') }} /quiet /norestart"
+          loop: "{{ (wu.updates | default({})).values() | map(attribute='kb') | list }}"
+          when: wu is defined and wu.updates is defined
+
+        - name: Fail the play after rollback
+          ansible.builtin.fail: { msg: "ROLLBACK executed on {{ inventory_hostname }} after patch failure." }
+
+    - name: Push fresh health report to AutoPatch API
+      ansible.windows.win_powershell:
+        script: "{{ lookup('file', '../../scripts/Get-PatchCompliance.ps1') }}"
+        parameters: { ApiUrl: "{{ autopatch_api_url }}", Patched: true }
